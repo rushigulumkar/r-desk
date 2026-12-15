@@ -11,20 +11,16 @@ import { Timestamp } from "@astryxdesign/core/Timestamp";
 import { Text, Heading } from "@astryxdesign/core/Text";
 import {
   ChatComposer,
-  ChatComposerDrawer,
-  ChatDictationButton,
   ChatLayout,
   ChatMessage,
   ChatMessageBubble,
   ChatMessageList,
-  useSpeechRecognition,
 } from "@astryxdesign/core/Chat";
 import { Avatar } from "@astryxdesign/core/Avatar";
 import { Card } from "@astryxdesign/core/Card";
 import { Markdown } from "@astryxdesign/core/Markdown";
 import { Section } from "@astryxdesign/core/Section";
 import { Citation, type CitationSource } from "@astryxdesign/core/Citation";
-import { Token } from "@astryxdesign/core/Token";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { CodeBlock } from "@astryxdesign/core/CodeBlock";
 import { Button } from "@astryxdesign/core/Button";
@@ -79,10 +75,9 @@ import {
   MagnifyingGlassIcon,
 } from "@heroicons/react/24/outline";
 
+import { Sparkles } from "lucide-react";
 import { firebaseAuth } from "@/lib/firebase";
 import { useColorMode } from "./providers";
-import Image from "next/image";
-import { VisionWrapperCredit } from "@/components/brand/VisionWrapperCredit";
 import { AnswerChart, parseChart } from "./AnswerChart";
 import { DocumentViewer, type PassageLocation, type PassageTarget } from "@/components/DocumentViewer";
 
@@ -110,7 +105,7 @@ type ChatSession = { session_id: string; project_id: string | null; title: strin
 type Project = { project_id: string; name: string; document_count: number; conversation_count: number; is_archived?: boolean; is_default?: boolean };
 
 // The project last worked in, so a reload opens the same one.
-const PROJECT_STORAGE_KEY = "vw-brain-project";
+const PROJECT_STORAGE_KEY = "r-desk-project";
 type UploadStep = "reading" | "uploading" | "indexing" | "done";
 
 // Files per upload batch; the server accepts 20 uploads a minute per user.
@@ -130,35 +125,6 @@ const UPLOAD_STEP_LABEL: Record<UploadStep, string> = {
 // Below this width the library panel collapses into a full-screen dialog.
 // Shared by the container query and the JS check in openLibrary.
 const MOBILE_MAX_WIDTH = 767;
-
-/** Adds spoken words to the end of a draft, with one space between. */
-function appendSpoken(draft: string, spoken: string) {
-  const words = spoken.trim();
-  if (!words) return draft;
-  return draft.trim() ? `${draft.trimEnd()} ${words}` : words;
-}
-
-/** What to tell someone when voice input fails, by the browser's error code; null says nothing. */
-function voiceErrorMessage(error: string): string | null {
-  switch (error) {
-    case "aborted":
-      return null; // Stopped on purpose, such as by sending.
-    case "not-allowed":
-      return typeof window !== "undefined" && !window.isSecureContext
-        ? "Voice input only works on a secure (https) address."
-        : "Microphone access is blocked. Allow it from the icon at the left of the address bar, then tap the mic again.";
-    case "service-not-allowed":
-      return "Voice input isn't available in this browser. Try Chrome, Edge or Safari.";
-    case "audio-capture":
-      return "No microphone was found. Connect one, then tap the mic again.";
-    case "no-speech":
-      return "Didn't hear anything. Tap the mic and try again.";
-    case "network":
-      return "Voice input needs an internet connection. Check it, then tap the mic again.";
-    default:
-      return "Voice input stopped unexpectedly. Tap the mic to try again.";
-  }
-}
 
 const root: CSSProperties = {
   height: "100%",
@@ -262,10 +228,6 @@ const WORKSPACE_CSS = `
     transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
     top 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-/* The composer drawer's collapsible grid sizes its column to the content; let it shrink so
-   long document names truncate inside the composer instead of running past it. */
-.astryx-chat-composer-drawer > [id] > * { min-width: 0; }
-.vw-composer-docs { min-width: 0; max-width: 100%; }
 /* The composer as one row, like a messaging app: attach, the text box, then mic and send. The box
    starts one line tall and grows with the question; the buttons stay on its last line. */
 .vw-composer > :has(> * > .astryx-chat-composer-input) {
@@ -395,11 +357,34 @@ const WORKSPACE_CSS = `
 @media (prefers-reduced-motion: reduce) {
   .vw-question-bar::before, .vw-rail-card, .vw-rail-card[data-open="true"] { transition: opacity 120ms ease; }
 }
+.vw-library-toggle-hidden { display: none; }
 @container workspace (max-width: ${MOBILE_MAX_WIDTH}px) {
   .vw-question-rail { display: none; }
   .vw-resize-handle { display: none; }
   .vw-chat-beside-handle { padding-inline-end: 0; }
   .vw-library-panel { display: none; }
+  .vw-library-toggle-hidden { display: block; }
+}
+.vw-brand-mark {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--color-accent);
+  color: #ffffff;
+  box-shadow: 0 5px 12px rgba(238, 112, 91, 0.25);
+  flex-shrink: 0;
+}
+.vw-brand-heading > span:nth-child(2) > span > span {
+  font-family: var(--font-family-body);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+.vw-brand-heading > span:nth-child(2) > span > span::after {
+  content: ".";
+  color: var(--color-accent);
 }
 `;
 
@@ -1209,22 +1194,6 @@ export default function Home() {
   const [selectedDocuments, setSelectedDocuments] = useState<string[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [query, setQuery] = useState("");
-  // Speaking a question adds it to the draft; the mic only shows in browsers that support it.
-  // The plain recognizer rather than useChatDictation, which turns speech it hears as loud into
-  // capitals ("caps lock by voice") and would garble a question said firmly.
-  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
-  const dictation = useSpeechRecognition({
-    onStart: () => setVoiceNotice(null),
-    onResult: (spoken) => setQuery((draft) => appendSpoken(draft, spoken)),
-    onError: ({ error }) => {
-      const message = voiceErrorMessage(error);
-      if (message) setVoiceNotice(message);
-    },
-  });
-  // Words still being recognised show in the box as they are spoken; they join the draft for
-  // good once the browser settles on them.
-  const liveWords = dictation.isListening ? dictation.interimTranscript.trim() : "";
-  const shownQuery = liveWords ? appendSpoken(query, liveWords) : query;
   const [documentFilter, setDocumentFilter] = useState("");
   const [sessionSearch, setSessionSearch] = useState("");
   const [showAllSessions, setShowAllSessions] = useState(false);
@@ -1263,7 +1232,7 @@ export default function Home() {
   // One folder picker: its files go into the library in use, or into the project being created.
   const folderPickerRef = useRef<HTMLInputElement>(null);
   const folderTargetRef = useRef<"library" | "new-project">("library");
-  const libraryResize = useResizable({ defaultSize: 360, minSize: 300, maxSize: 560, autoSaveId: "vw-brain-library-panel" });
+  const libraryResize = useResizable({ defaultSize: 360, minSize: 300, maxSize: 560, autoSaveId: "r-desk-library-panel" });
   const [passageTarget, setPassageTarget] = useState<PassageTarget | null>(null);
   const [passageLocation, setPassageLocation] = useState<PassageLocation | null>(null);
   // Where the passage opened: the side panel, or the full-screen library on narrow screens. Only
@@ -1558,7 +1527,7 @@ export default function Home() {
         "",
       ];
       for (const msg of data.messages || []) {
-        lines.push(`[${msg.type === "user" ? "You" : "vw-brain AI"}]  ${new Date(msg.timestamp).toLocaleString()}`);
+        lines.push(`[${msg.type === "user" ? "You" : "r-desk AI"}]  ${new Date(msg.timestamp).toLocaleString()}`);
         lines.push(msg.content);
         if (msg.sources?.length) {
           lines.push("", "Sources:");
@@ -1954,16 +1923,14 @@ export default function Home() {
       collapsible={navCollapse}
       // Heading padded so its divider lines up with the chat and library header lines.
       header={<VStack gap={2} style={navHeaderBleed}><VStack paddingBlock={1}><SideNavHeading
-        heading="VW Brain"
+        className="vw-brand-heading"
+        heading="r-desk"
         headerEndContent={isNavCollapsed ? undefined : <SideNavCollapseButton collapsible={navCollapse} label="Collapse sidebar" size="sm" />}
         icon={
-            <Image
-              src={mode === "dark" ? "/brand/visionwrapper-symbol-white.png" : "/brand/visionwrapper-symbol-black.png"}
-              alt="VisionWrapper"
-              width={28}
-              height={28}
-            />
-          } /></VStack><Divider isFullBleed /></VStack>}
+          <span className="vw-brand-mark" aria-hidden="true">
+            <Sparkles size={17} strokeWidth={2.5} />
+          </span>
+        } /></VStack><Divider isFullBleed /></VStack>}
       topContent={
         isNavCollapsed ? (
           <VStack gap={2} hAlign="center">
@@ -2175,61 +2142,14 @@ export default function Home() {
 
   const composer = (
     <ChatComposer
-      value={shownQuery}
-      onChange={(next) => {
-        // Keep only the settled text: words still being recognised are added back on display.
-        setQuery(liveWords && next.endsWith(liveWords) ? next.slice(0, -liveWords.length).trimEnd() : next);
-        setVoiceNotice(null);
-      }}
+      value={query}
+      onChange={setQuery}
       onSubmit={(value) => {
-        // Sending ends the dictation, so late words don't land in the emptied box.
-        if (dictation.isListening) dictation.abort();
-        setVoiceNotice(null);
         void submitQuery(value);
       }}
-      status={voiceNotice ? { type: "warning", message: voiceNotice } : undefined}
       className="vw-composer"
       placeholder={composerPlaceholder}
       isDisabled={busy || isSignedOut}
-      drawer={
-        selectedDocumentItems.length > 0 ? (
-          <ChatComposerDrawer count={selectedDocumentItems.length} label="Documents">
-            <HStack gap={1} wrap="wrap" className="vw-composer-docs">
-              {selectedDocumentItems.length === 1 ? (
-                // Long names are cut to the composer's width; the tooltip shows the whole name.
-                <Tooltip content={selectedDocumentItems[0].filename} hasHoverIndication={false} delay={300}>
-                  <Token
-                    label={selectedDocumentItems[0].filename}
-                    icon={<Icon icon={DocumentTextIcon} size="sm" />}
-                    onRemove={() => toggleDocument(selectedDocumentItems[0].file_id)}
-                  />
-                </Tooltip>
-              ) : (
-                // Several documents: one token, so the composer stays one line tall. The tooltip
-                // names them; the library panel is where single ones are ticked or unticked.
-                <Tooltip
-                  content={
-                    <VStack gap={0.5}>
-                      {selectedDocumentItems.map((document) => (
-                        <Text key={document.file_id} type="inherit" color="inherit">{document.filename}</Text>
-                      ))}
-                    </VStack>
-                  }
-                  hasHoverIndication={false}
-                  delay={300}
-                >
-                  <Token
-                    label={`${selectedDocumentItems.length} documents`}
-                    icon={<Icon icon={DocumentTextIcon} size="sm" />}
-                    onClick={openLibrary}
-                    onRemove={() => setSelectedDocuments([])}
-                  />
-                </Tooltip>
-              )}
-            </HStack>
-          </ChatComposerDrawer>
-        ) : undefined
-      }
       headerActions={
         <Button
           label="Attach documents"
@@ -2242,7 +2162,6 @@ export default function Home() {
           onClick={attachDocuments}
         />
       }
-      sendActions={<ChatDictationButton dictation={dictation} size="sm" label="Ask by voice" />}
     />
   );
 
@@ -2328,7 +2247,7 @@ export default function Home() {
             else void uploadDocuments(files, { limit: MAX_FOLDER_FILES });
           }}
         />
-        <VisuallyHidden as="h1">vw-brain research desk</VisuallyHidden>
+        <VisuallyHidden as="h1">r-desk</VisuallyHidden>
         <HStack height="100%">
           {/* Chat column flexes to fill the space the library leaves */}
           <VStack style={chatColumn} className={isLibraryOpen ? "vw-chat-beside-handle" : undefined}>
@@ -2360,7 +2279,7 @@ export default function Home() {
                     />
                   </StackItem>
                 )}
-                <StackItem>
+                <StackItem className={isLibraryOpen ? "vw-library-toggle-hidden" : undefined}>
                   <Button label="Library" variant="ghost" size="sm" icon={<Icon icon={BookOpenIcon} size="sm" />} onClick={toggleLibrary} />
                 </StackItem>
               </HStack>
@@ -2673,7 +2592,7 @@ export default function Home() {
           <VStack gap={4} padding={2}>
             <Icon icon={SparklesIcon} size="lg" color="accent" />
             <VStack gap={2}>
-              <Heading level={2}>Welcome to vw-brain</Heading>
+              <Heading level={2}>Welcome to r-desk</Heading>
               <Text color="secondary">
                 Sign in with Google to reach your private document library and ask questions across it.
               </Text>
@@ -2683,7 +2602,6 @@ export default function Home() {
         </Dialog>
       )}
     </AppShell>
-    <VisionWrapperCredit mode={mode} />
     </VStack>
   );
 }

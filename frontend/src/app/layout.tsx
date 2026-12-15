@@ -10,12 +10,12 @@ const playfair = Playfair_Display({ subsets: ["latin"], variable: "--font-playfa
 const dmMono = DM_Mono({ subsets: ["latin"], weight: ["400", "500"], variable: "--font-dm-mono", display: "swap" });
 
 export const metadata: Metadata = {
-  title: "VW Brain by VisionWrapper",
+  title: "r-desk : Research Documents",
   description: "Ask questions across your private document library.",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "VW Brain",
+    title: "r-desk",
   },
 };
 

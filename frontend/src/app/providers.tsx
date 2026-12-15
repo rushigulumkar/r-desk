@@ -6,7 +6,7 @@ import { LayerProvider } from "@astryxdesign/core/Layer";
 import { themes, defaultThemeSlug } from "@/astryx-themes";
 
 type ColorMode = "light" | "dark";
-const STORAGE_KEY = "vw-brain-color-mode";
+const STORAGE_KEY = "r-desk-color-mode";
 
 const ColorModeContext = createContext<{ mode: ColorMode; toggleMode: () => void }>({
   mode: "light",

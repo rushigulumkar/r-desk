@@ -2,7 +2,7 @@
 
 <div align="center">
 
-![RAG Chatbot Interface](frontend/public/rag_interface.png)
+![r-desk Interface](frontend/public/r-desk-interface.jpg)
 
 **An enterprise-grade conversational AI system that transforms document libraries into intelligent knowledge bases**
 
